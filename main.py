@@ -13,6 +13,9 @@ class Calculator:
         self.total_expression = ""
         self.is_dark_mode = True
         self.history = []
+        self.memory = 0
+        self.use_degrees = False
+        self.last_answer = None
         
         self.dark_colors = {
             "bg": "#222222",
@@ -67,7 +70,9 @@ class Calculator:
             "t": "tan(",
             "l": "log(",
             "n": "ln(",
-            "r": "sqrt("
+            "r": "sqrt(",
+            "d": "deg_rad",
+            "a": "ans"
         }
         
         self.create_layout()
@@ -89,6 +94,10 @@ class Calculator:
                 self.backspace()
             elif value == "clear":
                 self.clear()
+            elif value == "deg_rad":
+                self.toggle_deg_rad()
+            elif value == "ans":
+                self.ans_recall()
             else:
                 self.add_to_expression(value)
         
@@ -150,7 +159,27 @@ class Calculator:
                                     activeforeground=self.colors["btn_fg"],
                                     command=self.toggle_theme)
         self.theme_button.pack(side=tk.RIGHT, padx=5)
-        
+
+        self.deg_rad_button = tk.Button(self.display_frame, text="RAD",
+                                        bg=self.colors["btn_bg"], fg=self.colors["btn_fg"],
+                                        font=("Arial", 10), width=6,
+                                        bd=0, borderwidth=1, relief=tk.SOLID,
+                                        highlightbackground=self.colors["border"],
+                                        activebackground=self.colors["btn_bg"],
+                                        activeforeground=self.colors["btn_fg"],
+                                        command=self.toggle_deg_rad)
+        self.deg_rad_button.pack(side=tk.RIGHT, padx=5)
+
+        self.ans_button = tk.Button(self.display_frame, text="Ans",
+                                    bg=self.colors["btn_bg"], fg=self.colors["btn_fg"],
+                                    font=("Arial", 10), width=5,
+                                    bd=0, borderwidth=1, relief=tk.SOLID,
+                                    highlightbackground=self.colors["border"],
+                                    activebackground=self.colors["btn_bg"],
+                                    activeforeground=self.colors["btn_fg"],
+                                    command=self.ans_recall)
+        self.ans_button.pack(side=tk.RIGHT, padx=5)
+
         self.create_buttons()
         
     def create_buttons(self):
@@ -178,20 +207,24 @@ class Calculator:
         self.create_button("7", 3, 0, bg=self.colors["digit_btn_bg"])
         self.create_button("8", 3, 1, bg=self.colors["digit_btn_bg"])
         self.create_button("9", 3, 2, bg=self.colors["digit_btn_bg"])
+        self.create_button("M+", 3, 3, bg=self.colors["special_btn_bg"], func=self.memory_add)
         self.create_button("×", 3, 4, bg=self.colors["operator_btn_bg"], func=lambda: self.add_to_expression("*"))
-        
+
         self.create_button("4", 4, 0, bg=self.colors["digit_btn_bg"])
         self.create_button("5", 4, 1, bg=self.colors["digit_btn_bg"])
         self.create_button("6", 4, 2, bg=self.colors["digit_btn_bg"])
+        self.create_button("M-", 4, 3, bg=self.colors["special_btn_bg"], func=self.memory_subtract)
         self.create_button("-", 4, 4, bg=self.colors["operator_btn_bg"])
-        
+
         self.create_button("1", 5, 0, bg=self.colors["digit_btn_bg"])
         self.create_button("2", 5, 1, bg=self.colors["digit_btn_bg"])
         self.create_button("3", 5, 2, bg=self.colors["digit_btn_bg"])
+        self.create_button("MR", 5, 3, bg=self.colors["special_btn_bg"], func=self.memory_recall)
         self.create_button("+", 5, 4, bg=self.colors["operator_btn_bg"])
-        
+
         self.create_button("0", 6, 0, bg=self.colors["digit_btn_bg"], columnspan=2)
         self.create_button(".", 6, 2, bg=self.colors["digit_btn_bg"])
+        self.create_button("MC", 6, 3, bg=self.colors["special_btn_bg"], func=self.memory_clear)
         self.create_button("=", 6, 4, bg=self.colors["equals_btn_bg"], func=self.evaluate)
         
     def create_button(self, text, row, column, bg, fg=None, func=None, columnspan=1):
@@ -222,33 +255,45 @@ class Calculator:
         self.current_expression = self.current_expression[:-1]
         self.update_display()
     
-    def evaluate(self):
-        if not self.current_expression:
-            return
-            
-        self.total_expression = self.current_expression
-        
-        expression = self.current_expression
+    def _preprocess(self, expression):
         expression = expression.replace("π", str(math.pi))
         expression = expression.replace("e", str(math.e))
         expression = expression.replace("^", "**")
-        expression = expression.replace("sin(", "math.sin(")
-        expression = expression.replace("cos(", "math.cos(")
-        expression = expression.replace("tan(", "math.tan(")
+        expression = expression.replace("sqrt(", "math.sqrt(")
         expression = expression.replace("log(", "math.log10(")
         expression = expression.replace("ln(", "math.log(")
-        expression = expression.replace("sqrt(", "math.sqrt(")
-        
+        if self.use_degrees:
+            expression = expression.replace("sin(", "_sin(")
+            expression = expression.replace("cos(", "_cos(")
+            expression = expression.replace("tan(", "_tan(")
+        else:
+            expression = expression.replace("sin(", "math.sin(")
+            expression = expression.replace("cos(", "math.cos(")
+            expression = expression.replace("tan(", "math.tan(")
+        return expression
+
+    def _eval_namespace(self):
+        ns = {"math": math}
+        if self.use_degrees:
+            ns["_sin"] = lambda x: math.sin(math.radians(x))
+            ns["_cos"] = lambda x: math.cos(math.radians(x))
+            ns["_tan"] = lambda x: math.tan(math.radians(x))
+        return ns
+
+    def evaluate(self):
+        if not self.current_expression:
+            return
+        self.total_expression = self.current_expression
         try:
-            result = eval(expression)
+            result = eval(self._preprocess(self.current_expression), self._eval_namespace())
+            self.last_answer = result
             history_entry = f"{self.total_expression} = {result}"
             self.history.append(history_entry)
             self.history_listbox.insert(tk.END, history_entry)
             self.history_listbox.see(tk.END)
-            
             self.current_expression = str(result)
             self.update_display()
-        except Exception as e:
+        except Exception:
             self.current_expression = "Error"
             self.update_display()
     
@@ -259,6 +304,32 @@ class Calculator:
             self.current_expression_label.config(text=self.current_expression)
         self.total_expression_label.config(text=self.total_expression)
     
+    def toggle_deg_rad(self):
+        self.use_degrees = not self.use_degrees
+        self.deg_rad_button.config(text="DEG" if self.use_degrees else "RAD")
+
+    def ans_recall(self):
+        if self.last_answer is not None:
+            self.add_to_expression(str(self.last_answer))
+
+    def memory_add(self):
+        try:
+            self.memory += float(eval(self._preprocess(self.current_expression), self._eval_namespace()))
+        except Exception:
+            pass
+
+    def memory_subtract(self):
+        try:
+            self.memory -= float(eval(self._preprocess(self.current_expression), self._eval_namespace()))
+        except Exception:
+            pass
+
+    def memory_recall(self):
+        self.add_to_expression(str(self.memory))
+
+    def memory_clear(self):
+        self.memory = 0
+
     def toggle_theme(self):
         if self.is_dark_mode:
             self.colors = self.light_colors
@@ -282,7 +353,15 @@ class Calculator:
         self.current_expression_label.config(bg=self.colors["display_bg"], fg=self.colors["fg"])
         self.history_label.config(bg=self.colors["history_bg"], fg=self.colors["fg"])
         self.history_listbox.config(bg=self.colors["history_bg"], fg=self.colors["fg"])
-        self.theme_button.config(bg=self.colors["btn_bg"], fg=self.colors["btn_fg"], 
+        self.theme_button.config(bg=self.colors["btn_bg"], fg=self.colors["btn_fg"],
+                               highlightbackground=self.colors["border"],
+                               activebackground=self.colors["btn_bg"],
+                               activeforeground=self.colors["btn_fg"])
+        self.deg_rad_button.config(bg=self.colors["btn_bg"], fg=self.colors["btn_fg"],
+                                   highlightbackground=self.colors["border"],
+                                   activebackground=self.colors["btn_bg"],
+                                   activeforeground=self.colors["btn_fg"])
+        self.ans_button.config(bg=self.colors["btn_bg"], fg=self.colors["btn_fg"],
                                highlightbackground=self.colors["border"],
                                activebackground=self.colors["btn_bg"],
                                activeforeground=self.colors["btn_fg"])
@@ -305,7 +384,7 @@ class Calculator:
                                 highlightbackground=self.colors["border"],
                                 activebackground=self.colors["equals_btn_bg"],
                                 activeforeground=self.colors["btn_fg"])
-                elif text in ["C", "⌫"]:
+                elif text in ["C", "⌫", "sin", "cos", "tan", "log", "ln", "π", "e", "√", "M+", "M-", "MR", "MC"]:
                     widget.config(bg=self.colors["special_btn_bg"], fg=self.colors["btn_fg"], 
                                 highlightbackground=self.colors["border"],
                                 activebackground=self.colors["special_btn_bg"],
